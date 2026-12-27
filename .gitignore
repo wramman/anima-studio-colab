@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Datos de trabajo: nunca se suben
+demo-data/
+runtime/
+*.safetensors
+*.part
+
+# Credenciales
+.env
+cookies.txt
+*.cookies.txt
+
+# Sistema
+.DS_Store
+Thumbs.db

@@ -1,0 +1,17 @@
+{
+  "resolution": 768,
+  "num_repeats": 4,
+  "how_many": 8,
+  "preferred_unit": "Epochs",
+  "network_dim": 32,
+  "network_alpha": 32,
+  "unet_lr": 0.000015,
+  "train_batch_size": 1,
+  "lr_scheduler": "cosine",
+  "lr_warmup_ratio": 0.05,
+  "optimizer": "AdamW",
+  "shuffle_tags": false,
+  "activation_tags": 1,
+  "caption_tag_dropout_rate": 0,
+  "precision": "mixed fp16"
+}
