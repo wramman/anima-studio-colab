@@ -51,14 +51,19 @@ class RecipesTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=text[:40]):
                 recipes.read(text)
 
-    def test_copies_are_never_replaced_nor_read_from_outside(self):
+    def test_each_training_has_one_copy_and_nothing_is_read_from_outside(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root) / "guardadas"
-            first, second = (recipes.store(folder, self.data, self.when) for _ in range(2))
-            self.assertNotEqual(first, second)
+            first, second = (recipes.store(folder, f"Tinta_{n}.json", self.data) for n in (1, 2))
+            recipes.store(folder, second.name, {**self.data, "trigger": "nuevo"})
             self.assertEqual({row["name"] for row in recipes.saved(folder)}, {first.name, second.name})
+            self.assertEqual([recipes.read(recipes.load(folder, path.name))["trigger"] for path in (first, second)], ["tinta_xqv", "nuevo"])
+            self.assertEqual(len(list(folder.iterdir())), 2)
             (Path(root) / "fuera.json").write_text("{}")
             (folder / "enlace.json").symlink_to(Path(root) / "fuera.json")
+            with self.assertRaises(ValueError):
+                recipes.store(folder, "enlace.json", self.data)
+            self.assertEqual((Path(root) / "fuera.json").read_text(), "{}")
             for name in ("../fuera.json", "enlace.json", "nada.json"):
                 with self.assertRaises(ValueError):
                     recipes.load(folder, name)
@@ -94,6 +99,38 @@ class RecipesTest(unittest.TestCase):
             plan = recipes.read(recipes.load(engine.recipes, row["name"]))
             self.assertEqual((plan["settings"]["unet_lr"], plan["trigger"], plan["project"]), (3e-5, "tinta", "Tinta"))
             self.assertEqual(engine.recipes.parent, root / "drive")
+
+    def test_a_stopped_training_updates_its_configuration_until_it_has_a_lora(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            engine = studio.Engine(root / "projects", root / "runtime", drive_root=root / "drive")
+            (root / "drive").mkdir()
+            data = engine.project("Tinta") / "dataset"
+            Image.new("RGB", (64, 64)).save(data / "a.png")
+            (data / "a.txt").write_text("tinta")
+            waiting = [sys.executable, "-c", "import sys, time; sys.stdin.read(); time.sleep(60)"]
+            def train(rate):
+                """The configuration must be there while the training is still running."""
+                with mock.patch.object(engine, "install_state", return_value="ready"), mock.patch.object(studio, "worker_command", return_value=waiting):
+                    engine.start("Tinta", {**studio.style("Ilustración", 1), "unet_lr": rate}, "", "", False, False)
+                name = engine.output.name
+                read = lambda path: recipes.read(path.read_text(encoding="utf-8"))["settings"]["unet_lr"]
+                found = {read(place / recipes.BESIDE) for place in (engine.output, root / "drive/Tinta/output" / name)} | {read(engine.recipes / f"{name}.json")}
+                self.assertTrue(engine.active())
+                engine.stop()
+                engine.process.wait()
+                self.assertEqual(found, {rate})
+                return name
+            first = train(1e-5)
+            sample = engine.output / "sample"
+            sample.mkdir()
+            (sample / "Tinta_e000000_00_2026_42.png").write_bytes(b"initial")
+            self.assertEqual(train(2e-5), first)
+            self.assertEqual([row["name"] for row in recipes.saved(engine.recipes)], [first + ".json"])
+            (root / "drive/Tinta/output" / first / "Tinta-epoch-1.safetensors").write_bytes(b"lora")
+            self.assertEqual(train(3e-5), first + "_2")
+            kept = recipes.read((root / "drive/Tinta/output" / first / recipes.BESIDE).read_text(encoding="utf-8"))
+            self.assertEqual(kept["settings"]["unet_lr"], 2e-5)
 
     def test_progress_shows_the_last_captions(self):
         job = SimpleNamespace(active=lambda: True, stage="Generando", done=2, total=4, message="", failed=False,

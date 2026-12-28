@@ -12,6 +12,16 @@ from pathlib import Path
 
 
 FORK_URL = "https://github.com/67372a/sd-scripts.git"
+# Fixed so that a change upstream cannot break the notebook. docs/desarrollo.md explains how to update them together.
+REVISION = "65d5cfeee88eaa89c4ac8d5f4fdc3e294dbdd6c7"
+# The fork's requirements.txt takes these packages from the branches of the same author.
+FORK_PACKAGES = {
+    "adv_optm": ("Advanced_Optimizers", "0b7495eed98e5e4b7dd46919478175458c62ca0e"),
+    "RamTorch": ("RamTorch", "feae2437e2f4ecabefdb410e28342433be8c05cd"),
+    "customized-optimizers": ("customized-optimizers", "1d0e9426c862fabd14460905ff57e289572b6a34"),
+    "lycoris-lora": ("LyCORIS", "c2cfd8ae5c5418ea7c77923eda4afa099bc69ba5"),
+}
+PINS_FILE = "fork-packages.txt"
 REPO_DIR = "sd-scripts"
 PYTORCH = ["torch==2.7.1", "torchvision==0.22.1"]
 OPTIONS_FILE = "options.txt"
@@ -57,6 +67,33 @@ def _python312() -> str:
     raise RuntimeError("Se requiere Python 3.12 para el runtime aislado de sd-scripts.")
 
 
+def fork_pins() -> str:
+    """Overrides for uv: they replace the branches that requirements.txt asks for."""
+    return "".join(f"{name} @ git+https://github.com/67372a/{repo}@{revision}\n"
+                   for name, (repo, revision) in FORK_PACKAGES.items())
+
+
+def _current_revision(repo: Path) -> str:
+    result = subprocess.run(["git", "--git-dir", str(repo / ".git"), "rev-parse", "--verify", "-q", "HEAD"],
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def fetch_fork(repo: Path) -> None:
+    """Leave the fork at REVISION. Another revision, or an interrupted download, is replaced."""
+    if _current_revision(repo) == REVISION and (repo / "requirements.txt").is_file():
+        print("5.1 · Se reutiliza la copia de sd-scripts", flush=True)
+        return
+    if repo.exists():
+        shutil.rmtree(repo)
+    for listed in repo.parent.glob("options*.txt"):
+        listed.unlink()  # The options that trainer.py saved belong to the revision that was removed.
+    checked_step("5.1 · Descargar sd-scripts", ["git", "init", "-q", str(repo)])
+    checked_step(f"5.1 · Revisión {REVISION[:8]}",
+                 ["git", "fetch", "--progress", "--depth", "1", FORK_URL, REVISION], cwd=repo)
+    checked_step("5.1 · Preparar los archivos", ["git", "checkout", "-q", "--detach", "FETCH_HEAD"], cwd=repo)
+
+
 def installation_commands(python: str, repo: Path, uv: str) -> list[tuple[list[str], Path | None]]:
     """Return ordered commands; editable requirements must run from the repository.
 
@@ -65,7 +102,7 @@ def installation_commands(python: str, repo: Path, uv: str) -> list[tuple[list[s
     """
     return [
         ([uv, "pip", "install", "--python", python, "--torch-backend", "cu128", *PYTORCH,
-          "-r", str(repo / "requirements.txt")], repo),
+          "--overrides", str(repo.parent / PINS_FILE), "-r", str(repo / "requirements.txt")], repo),
         ([python, "-c", VERIFY, str(repo / "anima_train_network.py")], repo),
     ]
 
@@ -77,17 +114,12 @@ def setup_runtime(runtime_path: Path, uv: str) -> Path:
     runtime = Path(runtime_path).expanduser().resolve()
     runtime.mkdir(parents=True, exist_ok=True)
     repo = runtime / REPO_DIR
-    if repo.exists() and not (repo / "requirements.txt").is_file():
-        shutil.rmtree(repo)  # An interrupted clone from an earlier run.
-    if not repo.exists():
-        checked_step("5.1 · Clonar sd-scripts", ["git", "clone", "--progress", "--depth", "1", FORK_URL, str(repo)])
-    else:
-        print("5.1 · Revisar copia de sd-scripts", flush=True)
+    fetch_fork(repo)
     if not (repo / "anima_train_network.py").is_file() or not (repo / "requirements.txt").is_file():
-        raise RuntimeError("El fork clonado no contiene el script y requirements.txt esperados; no se instalaron dependencias.")
-    revision = checked_step("5.1 · Identificar revisión", ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True).stdout.strip()
-    print("sd-scripts ·", revision, flush=True)
-    (runtime / "revision.txt").write_text(revision, encoding="utf-8")
+        raise RuntimeError("El fork descargado no contiene el script y requirements.txt esperados; no se instalaron dependencias.")
+    print("sd-scripts ·", REVISION, flush=True)
+    (runtime / "revision.txt").write_text(REVISION, encoding="utf-8")
+    (runtime / PINS_FILE).write_text(fork_pins(), encoding="utf-8")
     venv_dir = runtime / "venv"
     python = venv_dir / "bin" / "python"
     if not python.is_file():

@@ -199,7 +199,7 @@ class KeeperTests(unittest.TestCase):
         self.assertFalse(self.remote.exists())
         engine.keeper.set(project, True)
         engine.keeper.sync(project)
-        self.assertEqual(engine.keeper.state(project), dict(available=True, on=True, left=0, error=""))
+        self.assertEqual(engine.keeper.state(project), dict(available=True, on=True, captions=False, left=0, error=""))
         (project / "dataset" / "a.txt").write_text("second caption", encoding="utf-8")
         engine.keeper.sync(project)
         engine, project = self.session("two")
@@ -236,6 +236,42 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual((self.remote / "dataset" / "a.txt").read_text(encoding="utf-8"), "mine")
         self.assertEqual([p.read_text(encoding="utf-8") for p in (self.remote / ".archive").rglob("*.txt")], ["written elsewhere"])
         self.assertTrue((self.remote / "dataset" / "extra.txt").is_file())
+
+    def test_captions_go_back_beside_the_images_that_were_in_drive(self):
+        (self.remote / "dataset" / "caras").mkdir(parents=True)
+        for name in ("a.png", "caras/b.PNG", "caras/b.txt"):
+            (self.remote / "dataset" / name).write_bytes(name.encode())
+        engine, project = self.session("one")
+        self.assertTrue(engine.keeper.state(project)["captions"])
+        for name in ("a.txt", "caras/b.txt", "local.txt"):
+            (project / "dataset" / name).write_text("new " + name, encoding="utf-8")
+        (project / "dataset" / "local.png").write_bytes(b"only here")
+        self.assertEqual(engine.keeper.captions(project), {"dataset/local.txt"})
+        live = lambda: {name: data for name, data in self.files(self.remote).items() if not name.startswith(".archive")}
+        self.assertEqual(live(), {"dataset/a.png": b"a.png", "dataset/a.txt": b"new a.txt", "dataset/caras/b.PNG": b"caras/b.PNG",
+                                  "dataset/caras/b.txt": b"new caras/b.txt"})
+        (project / "dataset" / "caras" / "b.txt").write_text("third", encoding="utf-8")
+        engine.keeper.captions(project)
+        self.assertEqual(live()["dataset/caras/b.txt"], b"third")
+        self.assertEqual([p.read_bytes() for p in (self.remote / ".archive").rglob("*.txt")], [b"caras/b.txt"])  # The original, once.
+        self.assertEqual((self.session("two")[1] / "dataset" / "a.txt").read_text(encoding="utf-8"), "new a.txt")
+        engine.keeper.set(project, True)  # The rest goes when the whole dataset is asked for.
+        engine.keeper.sync(project)
+        self.assertEqual({"dataset/local.png", "dataset/local.txt"} - set(live()), set())
+        engine.keeper.set(project, False)
+        self.assertFalse(engine.keeper.follows(project))
+
+    def test_captions_that_fail_to_reach_drive_are_tried_again(self):
+        (self.remote / "dataset").mkdir(parents=True)
+        (self.remote / "dataset" / "a.png").write_bytes(b"a")
+        engine, project = self.session("one")
+        (project / "dataset" / "a.txt").write_text("x", encoding="utf-8")
+        with patch.object(studio.shutil, "copyfile", side_effect=OSError(28, "No space left on device")):
+            engine.keeper.captions(project)
+        self.assertEqual(engine.keeper.state(project)["error"], "No space left on device")
+        engine.keeper.captions(project)
+        self.assertEqual(engine.keeper.state(project)["error"], "")
+        self.assertEqual((self.remote / "dataset" / "a.txt").read_text(encoding="utf-8"), "x")
 
     def test_a_failure_is_told_and_tried_again(self):
         engine, project = self.session("one")

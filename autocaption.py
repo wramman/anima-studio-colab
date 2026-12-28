@@ -93,10 +93,13 @@ class AutoCaption(Runner):
         super().__init__(runtime)
         self.log = self.runtime / "captions.log"
         self.finished = set()  # (folder, image) of what this run has described.
+        self.runs = 0  # How many have ended, so a page that did not follow the last one knows that it has to read again.
         self.recent = []  # The last images as (name, text, whether it has a caption).
 
-    def start(self, project, ext, changes, options, trigger, append):
-        """``changes`` lists {folder, image, before}. The caller checks that nothing else is running."""
+    def start(self, project, ext, changes, options, trigger, append, keep=None):
+        """``changes`` lists {folder, image, before}. The caller checks that nothing else is running.
+
+        ``keep`` receives the saved captions and returns (what to say about Drive, whether it went well)."""
         with self.lock:
             if self.active():
                 raise ValueError("Ya se están generando captions.")
@@ -104,11 +107,11 @@ class AutoCaption(Runner):
                 raise ValueError("Ninguna imagen coincide con el grupo elegido.")
             self.cancelled, self.failed, self.message, self.recent, self.finished = False, False, "", [], set()
             self.stage, self.done, self.total = "Preparando el modelo", 0, len(changes)
-            self.thread = threading.Thread(target=self._work, args=(project, ext, changes, options, trigger, append),
+            self.thread = threading.Thread(target=self._work, args=(project, ext, changes, options, trigger, append, keep),
                                            daemon=True)
             self.thread.start()
 
-    def _work(self, project, ext, changes, options, trigger, append):
+    def _work(self, project, ext, changes, options, trigger, append, keep):
         texts, errors = {}, []
         def result(index):
             return merge(changes[index]["before"], texts[index], trigger, append)
@@ -144,13 +147,23 @@ class AutoCaption(Runner):
             ready = [{**changes[i], "after": result(i)} for i in sorted(texts)]
             ready = [c for c in ready if c["after"] != c["before"].strip()]
             self.stage = "Guardando los captions"
-            saved = dataset.apply_bulk(project, ext, ready) if ready else 0
+            # One text edited meanwhile must not discard the work done for the others.
+            current = [c for c in ready if self._same(project, ext, c)]
+            saved = dataset.apply_bulk(project, ext, current) if current else 0
             parts = [f"Captions generados y guardados: {saved}."]
+            if len(current) < len(ready):
+                parts.append(f"Sin guardar, porque su caption o su imagen cambió mientras tanto: {len(ready) - len(current)}.")
+                problem = problem or ("" if current else parts.pop())
+            if saved and keep:
+                self.stage = "Guardando los captions en Drive"
+                text, well = keep(current)
+                parts.append(text)
+                problem = problem or ("" if well else text)
             if errors:
                 parts.append(f"Imágenes sin descripción: {len(errors)} (por ejemplo, {errors[0]}).")
             if self.cancelled:
                 parts.insert(0, "Detenido.")
-            if problem:
+            if problem and problem not in parts:
                 parts.insert(0, "No se pudo terminar: " + problem)
         except Exception as exc:
             problem, parts = str(exc), [str(exc)]
@@ -159,4 +172,12 @@ class AutoCaption(Runner):
                 print("\n" + " ".join(parts), file=log)
         except OSError:
             pass
-        self.failed, self.message, self.stage = bool(problem), " ".join(parts), ""
+        self.failed, self.message, self.stage = bool(problem), " ".join(filter(None, parts)), ""
+        self.runs += 1
+
+    @staticmethod
+    def _same(project, ext, change):
+        try:
+            return dataset.read_caption(project, change["folder"], change["image"], ext) == change["before"]
+        except (OSError, ValueError):
+            return False

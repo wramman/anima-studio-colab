@@ -62,6 +62,6 @@ El botón abre la nueva versión en cuanto llega a `main`. Para volver a una ant
 - **Archivos nuevos:** añádalos a `FILES` en `empaquetar.py` o no llegarán a Colab.
 - **Dependencias de la interfaz:** están en `requirements-ui.txt` y también en `launch_colab.py`. Cambie las dos.
 - **Finales de línea:** `.gitattributes` evita que Git los cambie, para que el cuaderno salga igual en cualquier sistema.
-- **El fork del entrenador no está fijado:** se instala la última revisión de [67372a/sd-scripts](https://github.com/67372a/sd-scripts) y el registro anota cuál. Un cambio suyo puede romper algo sin que este repositorio cambie.
+- **El fork del entrenador está fijado:** `REVISION`, en `backend.py`, indica la revisión de [67372a/sd-scripts](https://github.com/67372a/sd-scripts) que se instala, y `FORK_PACKAGES` la de otros cuatro paquetes del mismo autor. Para actualizarlo, cambie los cinco valores por el último commit de cada rama que pida su `requirements.txt`, compruebe que no haya añadido otro paquete `git+https` y haga un entrenamiento corto en Colab antes de publicar. Los paquetes de PyPI no están fijados: siguen los rangos de ese archivo.
 - **Nunca suba** datasets, LoRA, tokens, cookies ni un cuaderno con la salida de una ejecución. `.gitignore` cubre los casos habituales.
 - **Si cambia el nombre o el dueño del repositorio,** actualice el enlace del botón en el README.

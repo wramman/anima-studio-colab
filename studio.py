@@ -62,11 +62,17 @@ def today(zone):
     return now.strftime("%d-%m-%Y")
 
 
+def _blank(folder):
+    """Whether a training that stopped before its first LoRA left nothing here but its settings and the initial samples."""
+    return all(path.name == recipes.BESIDE or path.name == "sample" and path.is_dir() and all("_e000000_" in item.name for item in path.iterdir())
+               for path in folder.iterdir())
+
+
 def output_folder(name, settings, date, places):
     """<project>_<model>_<DD-MM-YYYY>. Another run of the same day gets a number, so it never mixes its files."""
     base = f"{name}_{trainer.model_acronym(settings)}_{date}"
     folder, number = base, 1
-    while any(path.is_symlink() or path.exists() and (not path.is_dir() or any(path.iterdir()))
+    while any(path.is_symlink() or path.exists() and (not path.is_dir() or not _blank(path))
               for path in (place / folder for place in places)):
         number += 1
         folder = f"{base}_{number}"
@@ -306,10 +312,12 @@ class Engine:
                     self.status = "Validación local correcta · sin GPU ni descargas"
                     return run
                 self.status = "Preparando"
-                try:
-                    print("Configuración guardada:", recipes.store(self.recipes, recipe, now), file=handle, flush=True)
-                except (OSError, ValueError) as exc:  # Without the copy, the training is still worth starting.
-                    print("No se pudo guardar la configuración:", exc, file=handle, flush=True)
+                # Beside the LoRA files, here and in Drive, and in the folder that the window of settings lists.
+                for folder, title in [(self.recipes, output + ".json"), *((place / output, recipes.BESIDE) for place in reversed(places))]:
+                    try:
+                        print("Configuración guardada:", recipes.store(folder, title, recipe), file=handle, flush=True)
+                    except (OSError, ValueError) as exc:  # Without the copy, the training is still worth starting.
+                        print("No se pudo guardar la configuración:", exc, file=handle, flush=True)
                 proc = subprocess.Popen(worker_command(), stdin=subprocess.PIPE, stdout=handle,
                                         stderr=subprocess.STDOUT, start_new_session=os.name == "posix",
                                         env={**os.environ, "PYTHONUNBUFFERED":"1", "PYTHONIOENCODING":"utf-8",
@@ -329,8 +337,26 @@ class Engine:
         """Generate captions; it shares the GPU, so it never overlaps with a training run."""
         with self.lock:
             self.idle()
-            self.captions.start(self.project(name), ext, changes, options, trigger, append)
+            project = self.project(name)
+            self.captions.start(project, ext, changes, options, trigger, append,
+                                keep=lambda saved: self._keep_captions(project, ext, saved) if self.drive_root is not None else ("", True))
             self.showing = "captions"
+
+    def _keep_captions(self, project, ext, saved):
+        """Take the new captions to Drive and say where they are."""
+        if self.keeper.state(project)["on"]:
+            return "Se copian a Drive en unos segundos.", True
+        lonely = "Para conservarlos, active «Guardar el dataset en Drive» en «Crear dataset», paso 4."
+        if not self.keeper.follows(project):
+            return "Solo están en el disco de Colab. " + lonely, True
+        missing = self.keeper.captions(project)
+        error = self.keeper.state(project)["error"]
+        if error:
+            return f"No se pudieron copiar a Drive: {error}. Se volverá a intentar mientras el cuaderno siga abierto.", False
+        apart = sum((Path("dataset") / c["folder"] / Path(c["image"]).with_suffix(ext)).as_posix() in missing for c in saved)
+        if not apart:
+            return "También están en Drive, junto a sus imágenes.", True
+        return f"Solo en el disco de Colab, porque su imagen no está en Drive: {apart}. " + lonely, True
 
     def download(self, name, link):
         """Bring a model into the project. The dataset can still be edited meanwhile."""

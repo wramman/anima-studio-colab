@@ -22,11 +22,16 @@ La clave es nueva en cada ejecución. Queda escrita en la salida de la celda, as
 | **Resultados** | Recibir en Drive un `.safetensors` por epoch, en una carpeta con el proyecto, el modelo y la fecha. |
 | **Aspecto** | Modo claro y oscuro, con catorce temas. |
 
-El dataset y los captions que edite aquí viven en el disco de Colab y se pierden al cerrar la máquina, salvo que active **Guardar el dataset en Drive** en **Crear dataset**. Drive recibe siempre los LoRA y las muestras de cada epoch.
+El dataset y los captions que edite aquí viven en el disco de Colab y se pierden al cerrar la máquina, salvo que active **Guardar el dataset en Drive** en **Crear dataset**. Si las imágenes ya estaban en Drive, sus captions sí vuelven allí. Drive recibe siempre los LoRA, las muestras de cada epoch y la configuración de cada entrenamiento.
 
 <details>
 <summary><font color="#8b929a" size="2">Cambios por versión</font></summary>
 <font color="#8b929a" size="2"><small>
+<p><b>V1-21</b><br>
+• El entrenador y los paquetes de su autor se instalan siempre en la misma revisión, para que un cambio externo no rompa el cuaderno.<br>
+• Los captions de un dataset que ya estaba en Drive se guardan también allí, junto a sus imágenes. Al terminar, el mensaje dice dónde quedaron.<br>
+• Si un caption cambia mientras trabaja el modelo, ya no se pierde el resto del lote. Repetirlo con una página desactualizada tampoco falla.<br>
+• Cada entrenamiento deja su configuración en la carpeta de sus LoRA antes de empezar. Si se detiene sin guardar ningún LoRA y vuelve a iniciarlo, se actualiza.</p>
 <p><b>V1-20</b><br>
 • El recuento de captions es ahora una barra partida: listas, sin caption y sin trigger.<br>
 • La barra avanza en vivo con los captions automáticos y queda a la vista junto al registro.</p>

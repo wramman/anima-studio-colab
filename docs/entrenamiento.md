@@ -102,6 +102,6 @@ También puede poner el archivo en `Drive/Loras/<proyecto>/models/` y escribir s
 
 El botón de la hoja, abajo a la derecha, descarga los ajustes en JSON o TOML. Para importarlos, arrastre el archivo a esa ventana: verá qué cambia antes de aplicar.
 
-Cada entrenamiento guarda además los suyos en `Drive/Loras/anima-studio-configuraciones/`, y aparecen en la misma ventana con el botón **Usar**.
+Cada entrenamiento guarda además los suyos antes de empezar, junto a sus LoRA y en `Drive/Loras/anima-studio-configuraciones/`, y aparecen en la misma ventana con el botón **Usar**.
 
 El trigger, el nombre del archivo y los repeats por carpeta solo se recuperan con el mismo proyecto abierto. No se incluyen tokens, imágenes ni modelos.

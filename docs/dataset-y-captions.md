@@ -78,7 +78,7 @@ En **Captions → Automático** un modelo describe las imágenes y guarda los te
 4. Cambie a **Las que no tienen caption** y pulse el botón **Describir**.
 5. Revise los textos. Los modelos confunden a veces personajes, género y detalles.
 
-Los textos se guardan juntos al terminar. **Detener y guardar lo terminado** conserva lo ya descrito y **Deshacer último lote** lo revierte. La primera vez se instala un entorno propio y se descarga el modelo en el disco de Colab. No funciona a la vez que un entrenamiento, porque comparten la GPU.
+Los textos se guardan juntos al terminar, y el mensaje final dice si están también en Drive. Vea [qué se guarda y dónde](resultados-y-drive.md#qué-se-guarda-y-dónde). **Detener y guardar lo terminado** conserva lo ya descrito y **Deshacer último lote** lo revierte. La primera vez se instala un entorno propio y se descarga el modelo en el disco de Colab. No funciona a la vez que un entrenamiento, porque comparten la GPU.
 
 PixAI ejecuta código de su propio repositorio, fijado a una revisión concreta, con acceso a la máquina de Colab y al Drive montado.
 

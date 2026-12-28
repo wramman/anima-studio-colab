@@ -576,7 +576,8 @@ def build(root, runtime, *, local=False, drive_root=None):
                 if not local:
                     gr.Markdown("**Trabajo temporal en Colab.** Al perder la máquina se pierden los cambios en el dataset y los captions, "
                                 "salvo que active «Guardar el dataset en Drive» en «Crear dataset». "
-                                "Sin esa opción, Drive solo recibe los LoRA y las muestras de cada época, y el tema elegido. Los pesos finales por steps quedan en Colab.")
+                                "Sin esa opción, Drive solo recibe los LoRA, las muestras de cada época y la configuración de cada entrenamiento, "
+                                "el tema elegido y los captions de las imágenes que ya estaban allí. Los pesos finales por steps quedan en Colab.")
                 field("training_model")
                 with gr.Row():
                     kind = gr.Dropdown(list(planning.presets()), value="Ilustración", label="Preset de estilo", min_width=125)
@@ -951,13 +952,18 @@ def build(root, runtime, *, local=False, drive_root=None):
         auto_scope.change(lambda x: (gr.update(visible=x!="vacias"),gr.update(visible=x!="abierta")),auto_scope,
                           [auto_merge,auto_every],show_progress="hidden",api_visibility="private")
 
+        caught = gr.State(0)  # The last run of captions that this page has shown.
         def run_auto(name,group,ext,tag,file,stamp,draft,texts,scope,every,kind,merge,use_tag,threshold,excluded,detail):
             if local or kind not in AUTO_HELP:
                 raise gr.Error("Seleccione un modelo disponible en Colab.")
             still = [gr.skip()]*len(slots)
             try:
                 protect_draft(stamp,draft)
+                engine.idle()
+                texts = ds.read_captions(engine.project(name),ext)  # The page may have missed the end of an earlier run.
                 targets = auto_targets(texts,group,scope,file,every)
+                if not targets:
+                    raise ValueError("Ninguna imagen coincide con el grupo elegido. Si la página muestra otra cosa, pulse «Volver a leer el dataset».")
                 changes = [dict(folder=f,image=i,before=texts[f][i]) for f,i in targets]
                 engine.describe(name,ext,changes,dict(engine=kind,threshold=threshold,detail=detail,
                                 excluded=[x for x in (excluded or "").split(",") if x.strip()]),
@@ -967,21 +973,32 @@ def build(root, runtime, *, local=False, drive_root=None):
             job, place = engine.captions, slots.index(summary)
             while job.active():
                 still[place] = coverage_html(texts,tag,job.finished)
-                yield [*still, auto_html(job), gr.update(interactive=False), gr.update(visible=True), *engine.monitor()]
+                yield [*still, auto_html(job), gr.update(interactive=False), gr.update(visible=True), *engine.monitor(), gr.skip()]
                 time.sleep(1)
             fresh = reload(name,group,ext,tag,file)
             yield [*fresh, auto_html(job), auto_button(fresh[11],fresh[4]["value"],scope,fresh[6]["value"],every,merge),
-                   gr.update(visible=False), *engine.monitor()]
+                   gr.update(visible=False), *engine.monitor(), job.runs]
+
+        def catch_up(name,group,ext,tag,file,stamp,draft,seen):
+            """Another tab, or a page whose event was cut, has not shown the captions that a run saved."""
+            job = engine.captions
+            if not name or job.active() or job.runs == seen or dirty(stamp,draft):
+                return [gr.skip()]*(len(slots)+1)
+            try:
+                return [*reload(name,group,ext,tag,file), job.runs]
+            except (ValueError, OSError):
+                return [gr.skip()]*(len(slots)+1)
 
         # The button is at the end of the options: go up to where the progress and the result appear.
         auto_run.click(None,None,None,js="() => window.showCaptions()",show_progress="hidden",api_visibility="private")
         auto_run.click(run_auto,common+[entry,viewed,caption,captions,auto_scope,auto_every,auto_engine,auto_merge,auto_trigger,
-                                        auto_threshold,auto_excluded,auto_detail],slots+[auto_view,auto_run,auto_stop,status,logs],
+                                        auto_threshold,auto_excluded,auto_detail],slots+[auto_view,auto_run,auto_stop,status,logs,caught],
                        show_progress="hidden",api_visibility="private",concurrency_id="autocaption",concurrency_limit=1)
         auto_stop.click(engine.captions.cancel,None,None,api_visibility="private")
         if not local:  # Keeps the progress visible after reloading the page.
             gr.Timer(3).tick(lambda: (auto_html(engine.captions),gr.update(visible=engine.captions.active())),None,
                              [auto_view,auto_stop],api_visibility="private",show_progress="hidden")
+            gr.Timer(5).tick(catch_up,common+[entry,viewed,caption,caught],slots+[caught],**opts)
         trigger.change(coverage_html,[captions,trigger],summary,trigger_mode="always_last",show_progress="hidden",
                        api_visibility="private")
         for widget in (folder,extension):

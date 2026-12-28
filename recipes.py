@@ -1,6 +1,7 @@
 """The settings of a training as a file: written in JSON or TOML, read back and checked field by field."""
 import json
 import math
+import os
 import re
 import tomllib
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ import trainer
 MARK, VERSION, LIMIT = "anima_studio", 1, 256 * 1024
 FORMATS = ("json", "toml")
 FOLDER = "anima-studio-configuraciones"
+BESIDE = "configuracion.json"  # In the folder of each training, with its LoRA files.
 # They belong to one project, so another project keeps its own.
 OWN = ("output_name",)
 PATHS = ("optional_custom_training_model", "continue_from_lora", "llm_adapter_path", "t5_tokenizer_path")
@@ -107,22 +109,21 @@ def read(text):
                 project=words("project"), created=words("created"), trigger=words("trigger"), repeats=words("repeats"))
 
 
-def store(folder, data, when):
-    """Keep the settings of a training that starts. Nothing is ever replaced."""
+def store(folder, name, data):
+    """Keep the settings of a training that starts. The same training brings its file up to date."""
     folder = Path(folder)
     if folder.is_symlink():
         raise ValueError("La carpeta de configuraciones no puede ser un enlace.")
     folder.mkdir(parents=True, exist_ok=True)
-    first = folder / file_name(data["project"], data["settings"], when, "json")
-    target, number = first, 1
-    while True:
-        try:
-            with target.open("x", encoding="utf-8") as handle:
-                handle.write(write(data, "json"))
-            return target
-        except FileExistsError:
-            number += 1
-            target = first.with_stem(f"{first.stem}_{number}")
+    target, part = folder / name, folder / f".{name}.part"
+    if target.is_symlink() or part.is_symlink():
+        raise ValueError("El archivo de configuración no puede ser un enlace.")
+    try:
+        part.write_text(write(data, "json"), encoding="utf-8")
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
 
 
 def _files(folder):

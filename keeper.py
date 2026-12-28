@@ -1,5 +1,8 @@
 """Keeps a copy of the dataset in Google Drive while the work happens on the local disk of Colab.
 
+The whole dataset is copied only when the person asks for it. Without that choice, the captions still go back beside
+the images that already were in Drive: whoever prepared the folder there expects to find them in it.
+
 Nothing is ever deleted in Drive: what leaves the dataset goes to the .archive folder of the project there.
 """
 import json
@@ -7,6 +10,7 @@ import os
 import shutil
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -46,7 +50,9 @@ class Keeper:
         self.lock = threading.RLock()
         self.known = {}  # {project: {relative path: signature of the local file that Drive already has}}
         self.met = set()  # Projects whose folder in Drive was already compared with the local one.
-        self.on, self.status = {}, {}
+        self.on, self.status = {}, {}  # ``on`` is True, False when it was turned off, or None when nobody chose.
+        self.lone = {}  # {project: {caption: signature}} of the captions whose image is not in Drive.
+        self.ours = {}  # {project: captions that this session has already written in Drive}
         self.thread = None
 
     def remote(self, project):
@@ -64,10 +70,12 @@ class Keeper:
         self.known[project.name] = {name: signature(project / name) for name in imported}
         try:
             on = json.loads((self.remote(project) / MARK).read_text(encoding="utf-8")).get("guardar") is True
+        except FileNotFoundError:
+            on = None
         except (OSError, ValueError, AttributeError):
             on = False
         self.on[project.name] = on
-        if on:
+        if on or self.follows(project):
             self._wake(project)
 
     def set(self, project, on):
@@ -83,7 +91,16 @@ class Keeper:
 
     def state(self, project):
         now = self.status.get(project.name, dict(left=0, error=""))
-        return dict(available=self.drive_root is not None, on=self.on.get(project.name, False), **now)
+        return dict(available=self.drive_root is not None, on=self.on.get(project.name) is True, captions=self.follows(project), **now)
+
+    def follows(self, project):
+        """Whether only the captions go back, beside the images that already were in Drive."""
+        if self.drive_root is None or self.on.get(project.name, False) is not None:
+            return False
+        try:
+            return any((self.remote(project) / tree).is_dir() for tree in TREES)
+        except (OSError, ValueError):
+            return False
 
     def _wake(self, project):
         with self.lock:
@@ -93,8 +110,11 @@ class Keeper:
 
     def _loop(self, root):
         while True:
-            for name in [name for name, on in list(self.on.items()) if on]:
-                self.sync(root / name)
+            for name, on in list(self.on.items()):
+                if on:
+                    self.sync(root / name)
+                elif self.follows(root / name):
+                    self.captions(root / name)
             time.sleep(self.every * (5 if any(s["error"] for s in self.status.values()) else 1))
 
     def sync(self, project):
@@ -129,6 +149,43 @@ class Keeper:
                 self.status[project.name] = dict(left=0, error="")
             except (OSError, ValueError) as exc:
                 self.status[project.name] = dict(left=left, error=(getattr(exc, "strerror", None) or str(exc))[:200])
+
+    def captions(self, project):
+        """Copy the captions that changed beside their images in Drive. Returns the ones whose image is not there."""
+        with self.lock:
+            known, lone = self.known.setdefault(project.name, {}), self.lone.setdefault(project.name, {})
+            ours, left = self.ours.setdefault(project.name, set()), 0
+            try:
+                folder = self.remote(project)
+                local = {name: mark for name, mark in scan(project).items() if Path(name).suffix.lower() in dataset.CAPTION_EXTENSIONS}
+                changed = [name for name, mark in local.items() if known.get(name) != mark and lone.get(name) != mark]
+                pictures = {}
+                for place in {Path(name).parent for name in changed}:
+                    there = folder / place
+                    pictures[place] = {path.stem for path in there.iterdir() if path.suffix.lower() in dataset.IMAGE_EXTENSIONS} if there.is_dir() else set()
+                pending = [name for name in changed if Path(name).stem in pictures[Path(name).parent]]
+                for name in changed:
+                    lone.pop(name, None)
+                lone.update({name: local[name] for name in changed if name not in pending})
+                left, stamp = len(pending), datetime.now(timezone.utc).strftime("drive-%Y%m%d-%H%M%S")
+                # Drive answers each small file slowly, but attends several at once. The text it had goes to .archive once.
+                with ThreadPoolExecutor(8) as pool:
+                    jobs = [(name, pool.submit(self._copy, project, folder, name, name in ours, stamp)) for name in pending]
+                problem = None
+                for name, job in jobs:
+                    try:
+                        job.result()
+                        known[name] = local[name]
+                        ours.add(name)
+                        left -= 1
+                    except (OSError, ValueError) as exc:
+                        problem = exc
+                if problem:
+                    raise problem
+                self.status[project.name] = dict(left=0, error="")
+            except (OSError, ValueError) as exc:
+                self.status[project.name] = dict(left=left, error=(getattr(exc, "strerror", None) or str(exc))[:200])
+            return set(lone)
 
     @staticmethod
     def _replaced(name, local):

@@ -8,7 +8,8 @@
 | Muestras de cada epoch | Sí | **Siempre**, si activa las muestras |
 | Configuración de cada entrenamiento | Sí | **Siempre** |
 | Tema elegido | No | **Siempre** |
-| Imágenes y captions | Sí | Solo con **Guardar el dataset en Drive** |
+| Imágenes | Sí | Solo con **Guardar el dataset en Drive** |
+| Captions | Sí | Con esa misma opción, o si su imagen ya estaba en Drive |
 | Modelos base, cachés y registros | Sí | Nunca |
 | LoRA final (`-step-N`) de un entrenamiento limitado por steps | Sí | Nunca |
 
@@ -23,8 +24,9 @@ MyDrive/Loras/
 │   │   └── <proyecto>_ANI1B_27-12-2026/
 │   │       ├── <nombre>-epoch-1.safetensors
 │   │       ├── <nombre>-epoch-2.safetensors
+│   │       ├── configuracion.json
 │   │       └── sample/
-│   ├── dataset/        (solo si guarda el dataset en Drive)
+│   ├── dataset/        (si guarda el dataset en Drive o lo preparó usted allí)
 │   ├── excluidas/      (igual)
 │   └── .archive/       (igual)
 ├── anima-studio-configuraciones/
@@ -32,6 +34,8 @@ MyDrive/Loras/
 ```
 
 La carpeta de cada entrenamiento lleva el proyecto, el modelo abreviado y la fecha. Por ejemplo, `ANI1B` es Anima-1.0-Base e `ILLX1` es Illustrious-XL-1.0. Un segundo entrenamiento del mismo día, proyecto y modelo termina en `_2`.
+
+`configuracion.json` se escribe antes de empezar a entrenar. En `anima-studio-configuraciones/` queda otra copia con el nombre de la carpeta, que es la que muestra la ventana de la aplicación. Si detiene un entrenamiento antes de su primer LoRA y vuelve a iniciarlo el mismo día, usa la misma carpeta y las dos copias se actualizan. Si ya había guardado algún LoRA, el nuevo intento usa otra carpeta, para que cada LoRA conserve la configuración con la que se hizo.
 
 **Nombre del archivo (opcional)**, en la columna Proyecto, cambia el nombre de los `.safetensors` sin cambiar el proyecto.
 
@@ -44,6 +48,8 @@ Se activa en **Crear dataset**, paso 4. Para llegar sin descargar nada: **Crear 
 - Copia las imágenes, los captions y `excluidas/`, y repite la copia unos segundos después de cada cambio, mientras el cuaderno esté abierto.
 - En Drive no se borra nada: lo que sale del dataset pasa a `.archive/`, que ocupa espacio y puede vaciar a mano.
 - Al desmarcarla se detienen las copias y se queda lo que ya había.
+
+Si nunca ha marcado ni desmarcado la opción y las imágenes ya estaban en `MyDrive/Loras/<proyecto>/dataset/`, solo se copian los captions, junto a cada imagen. El texto que hubiera antes en Drive pasa una vez a `.archive/`. Los captions de imágenes que solo están en Colab no se copian.
 
 ## Seguir en otra sesión
 

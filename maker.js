@@ -339,7 +339,10 @@ function drawDrive() {
   driveBox.hidden = !drive.available;
   inDrive.checked = drive.on;
   driveText.classList.toggle('bad', !!drive.error);
-  driveText.textContent = !drive.on ? 'Conserva imágenes y captions para otra sesión. Sin marcar, solo quedan en Colab y se pierden al cerrarlo.'
+  driveText.textContent = !drive.on && drive.captions
+    ? drive.error ? `No se pudieron guardar los captions en Drive: ${drive.error}. Se volverá a intentar.`
+      : 'Conserva imágenes y captions para otra sesión. Sin marcar, solo se guardan los captions de las imágenes que ya están en Drive.'
+    : !drive.on ? 'Conserva imágenes y captions para otra sesión. Sin marcar, solo quedan en Colab y se pierden al cerrarlo.'
     : drive.error ? `No se pudo guardar en Drive: ${drive.error}. Se volverá a intentar.`
     : drive.left ? `Guardando en Drive. ${plural(drive.left, 'archivo pendiente', 'archivos pendientes')}.` : 'Al día. Los cambios en imágenes y captions se guardan solos.';
   hint.classList.toggle('bad', drive.on && !!drive.error);

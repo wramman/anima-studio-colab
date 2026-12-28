@@ -116,6 +116,49 @@ class AutoCaptionTests(unittest.TestCase):
         self.assertIn("Detenido", job.message)
         self.assertEqual((self.texts()["a.png"], self.texts()["b.png"]), ("tinta, 1girl, hat", "old"))
 
+    def test_an_edited_caption_does_not_discard_the_rest(self):
+        self.engine.describe("Nube", ".txt", [dict(folder=".", image="a.png", before=""), dict(folder=".", image="b.png", before="outdated")],
+                             {}, "", False)
+        job = self.engine.captions
+        job.thread.join(10)
+        self.assertEqual((self.texts()["a.png"], self.texts()["b.png"]), ("1girl, hat", "old"))
+        self.assertIn("mientras tanto: 1.", job.message)
+        self.assertFalse(job.failed)
+
+    def test_the_message_says_where_the_captions_are(self):
+        drive = self.root / "MyDrive" / "Loras"
+        (drive / "Mar" / "dataset").mkdir(parents=True)
+        Image.new("RGB", (16, 16)).save(drive / "Mar" / "dataset" / "m.png")
+        self.engine = studio.Engine(self.root / "otros", self.root / "rt", drive_root=drive)
+        def message(name):
+            project = self.engine.project(name)
+            if name == "Cielo":
+                Image.new("RGB", (16, 16)).save(project / "dataset" / "m.png")
+            self.engine.describe(name, ".txt", [dict(folder=".", image="m.png", before="")], {}, "", False)
+            self.engine.captions.thread.join(10)
+            return self.engine.captions.message
+        with patch.object(studio.Keeper, "_wake"):
+            self.assertIn("También están en Drive", message("Mar"))
+            self.assertIn("Solo están en el disco de Colab", message("Cielo"))
+        self.assertEqual((drive / "Mar" / "dataset" / "m.txt").read_text(encoding="utf-8"), "1girl, hat")
+        self.assertFalse((drive / "Cielo").exists())
+
+    def test_a_page_that_did_not_follow_the_run_reads_again(self):
+        app = ui.build(self.root / "Loras", self.root / "rt", drive_root=self.root / "MyDrive" / "Loras")
+        fns = {dep.fn.__name__: dep.fn for dep in app.fns.values() if dep.fn}
+        engine = fns["catch_up"].__closure__[[*fns["catch_up"].__code__.co_freevars].index("engine")].cell_contents
+        page = ["Nube", ".", ".txt", "", "a.png", None, ""]
+        self.assertTrue(all(value == ui.gr.skip() for value in fns["catch_up"](*page, 0)))
+        stale = {".": {"a.png": "", "b.png": "old", "roto.png": ""}}
+        options = [stale, "vacias", False, "etiquetas", "reemplazar", False, .35, "", "detallado"]
+        *_, last = fns["run_auto"](*page, *options)
+        self.assertEqual(last[-1], engine.captions.runs)
+        fresh = fns["catch_up"](*page, 0)
+        self.assertEqual((fresh[11]["."]["a.png"], fresh[-1]), ("1girl, hat", 1))
+        self.assertTrue(all(value == ui.gr.skip() for value in fns["catch_up"](*page, 1)))
+        *_, last = fns["run_auto"](*page, *options)  # The page still believes that a.png has no caption.
+        self.assertFalse(any("a.png" in name for name, *_ in engine.captions.recent))
+
     def test_ui_groups(self):
         texts = {".": {"a.png": "", "b.png": "x"}, "extra": {"c.png": ""}}
         self.assertEqual(ui.auto_targets(texts, ".", "vacias", None, True), [(".", "a.png"), ("extra", "c.png")])
