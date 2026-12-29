@@ -27,6 +27,9 @@ El dataset y los captions que edite aquí viven en el disco de Colab y se pierde
 <details>
 <summary><font color="#8b929a" size="2">Cambios por versión</font></summary>
 <font color="#8b929a" size="2"><small>
+<p><b>V1-22</b><br>
+• «Conservar últimas N epochs» se aplica también en Drive. Con 0 se conservan todas.<br>
+• Al repetir los captions de un dataset, cada texto se actualiza junto a su imagen, sin crear la carpeta .archive.</p>
 <p><b>V1-21</b><br>
 • El entrenador y los paquetes de su autor se instalan siempre en la misma revisión, para que un cambio externo no rompa el cuaderno.<br>
 • Los captions de un dataset que ya estaba en Drive se guardan también allí, junto a sus imágenes. Al terminar, el mensaje dice dónde quedaron.<br>

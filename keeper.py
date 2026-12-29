@@ -3,7 +3,8 @@
 The whole dataset is copied only when the person asks for it. Without that choice, the captions still go back beside
 the images that already were in Drive: whoever prepared the folder there expects to find them in it.
 
-Nothing is ever deleted in Drive: what leaves the dataset goes to the .archive folder of the project there.
+Nothing is ever deleted in Drive: what leaves the dataset goes to the .archive folder of the project there. A caption
+that changes is written over its old text, beside its image.
 """
 import json
 import os
@@ -52,7 +53,6 @@ class Keeper:
         self.met = set()  # Projects whose folder in Drive was already compared with the local one.
         self.on, self.status = {}, {}  # ``on`` is True, False when it was turned off, or None when nobody chose.
         self.lone = {}  # {project: {caption: signature}} of the captions whose image is not in Drive.
-        self.ours = {}  # {project: captions that this session has already written in Drive}
         self.thread = None
 
     def remote(self, project):
@@ -154,7 +154,7 @@ class Keeper:
         """Copy the captions that changed beside their images in Drive. Returns the ones whose image is not there."""
         with self.lock:
             known, lone = self.known.setdefault(project.name, {}), self.lone.setdefault(project.name, {})
-            ours, left = self.ours.setdefault(project.name, set()), 0
+            left = 0
             try:
                 folder = self.remote(project)
                 local = {name: mark for name, mark in scan(project).items() if Path(name).suffix.lower() in dataset.CAPTION_EXTENSIONS}
@@ -168,15 +168,14 @@ class Keeper:
                     lone.pop(name, None)
                 lone.update({name: local[name] for name in changed if name not in pending})
                 left, stamp = len(pending), datetime.now(timezone.utc).strftime("drive-%Y%m%d-%H%M%S")
-                # Drive answers each small file slowly, but attends several at once. The text it had goes to .archive once.
+                # Drive answers each small file slowly, but attends several at once.
                 with ThreadPoolExecutor(8) as pool:
-                    jobs = [(name, pool.submit(self._copy, project, folder, name, name in ours, stamp)) for name in pending]
+                    jobs = [(name, pool.submit(self._copy, project, folder, name, name in known, stamp)) for name in pending]
                 problem = None
                 for name, job in jobs:
                     try:
                         job.result()
                         known[name] = local[name]
-                        ours.add(name)
                         left -= 1
                     except (OSError, ValueError) as exc:
                         problem = exc
@@ -203,7 +202,7 @@ class Keeper:
         if not ours and target.exists():
             if target.stat().st_size == source.stat().st_size and target.read_bytes() == source.read_bytes():
                 return
-            self._retire(folder, name, stamp)
+            self._retire(folder, name, stamp)  # This session never read that file: somebody else wrote it.
         part = target.with_name("." + target.name + ".part")
         try:
             shutil.copyfile(source, part)

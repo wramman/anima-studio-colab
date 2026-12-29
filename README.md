@@ -48,7 +48,7 @@ Necesita una cuenta de Google con acceso a GPU en Colab y espacio en Drive para 
 
 ## Estado
 
-Versión actual: **V1-21**. Los cambios de cada versión están al final de la [portada](PORTADA.md).
+Versión actual: **V1-22**. Los cambios de cada versión están al final de la [portada](PORTADA.md).
 
 La interfaz y la preparación de los entrenamientos tienen pruebas automáticas, que se ejecutan sin GPU. Falta medir en una T4 real la calidad, el tiempo y el consumo de memoria: los valores de partida son hipótesis razonadas, no resultados comprobados. Haga siempre la prueba corta de [Primeros pasos](docs/primeros-pasos.md) antes de un entrenamiento largo.
 

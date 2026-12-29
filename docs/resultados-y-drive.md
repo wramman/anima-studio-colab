@@ -39,7 +39,7 @@ La carpeta de cada entrenamiento lleva el proyecto, el modelo abreviado y la fec
 
 **Nombre del archivo (opcional)**, en la columna Proyecto, cambia el nombre de los `.safetensors` sin cambiar el proyecto.
 
-**Conservar últimas N epochs** solo borra copias en Colab. En Drive no se elimina ninguna, así que vigile el espacio.
+**Conservar últimas N epochs** se aplica en Colab y en Drive: cuando se guarda una epoch nueva, se elimina el LoRA más antiguo que sobre de ese entrenamiento. Las muestras se conservan, y los demás entrenamientos no se tocan. El valor inicial es 5; con 0 se conservan todas. Drive los envía a su papelera: allí se pueden recuperar, pero ocupan espacio hasta que la vacíe o pasen 30 días.
 
 ## Guardar el dataset en Drive
 
@@ -49,7 +49,7 @@ Se activa en **Crear dataset**, paso 4. Para llegar sin descargar nada: **Crear 
 - En Drive no se borra nada: lo que sale del dataset pasa a `.archive/`, que ocupa espacio y puede vaciar a mano.
 - Al desmarcarla se detienen las copias y se queda lo que ya había.
 
-Si nunca ha marcado ni desmarcado la opción y las imágenes ya estaban en `MyDrive/Loras/<proyecto>/dataset/`, solo se copian los captions, junto a cada imagen. El texto que hubiera antes en Drive pasa una vez a `.archive/`. Los captions de imágenes que solo están en Colab no se copian.
+Si nunca ha marcado ni desmarcado la opción y las imágenes ya estaban en `MyDrive/Loras/<proyecto>/dataset/`, solo se copian los captions, junto a cada imagen. Cada caption nuevo sustituye al texto que hubiera en Drive. Solo si alguien cambió ese texto en Drive con el proyecto ya abierto, el de Drive pasa antes a `.archive/`. Los captions de imágenes que solo están en Colab no se copian.
 
 ## Seguir en otra sesión
 

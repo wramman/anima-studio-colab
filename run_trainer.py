@@ -56,12 +56,13 @@ def _copy_completed(source, destination):
 
 
 def export_completed_epoch(output, destination, project_name, epoch):
-    """Copy only fully written checkpoint/sample files for one positive epoch."""
+    """Copy only fully written checkpoint/sample files for one positive epoch. Returns whether it has a LoRA."""
     if type(epoch) is not int or epoch <= 0:
-        return
+        return False
     output, destination = Path(output), Path(destination)
     checkpoint = output / f"{project_name}-epoch-{epoch}.safetensors"
-    if checkpoint.is_file() and not checkpoint.is_symlink() and checkpoint.stat().st_size:
+    ready = checkpoint.is_file() and not checkpoint.is_symlink() and checkpoint.stat().st_size > 0
+    if ready:
         _copy_completed(checkpoint, destination / checkpoint.name)
     sample_dir = output / "sample"
     if sample_dir.is_dir() and not sample_dir.is_symlink():
@@ -69,9 +70,25 @@ def export_completed_epoch(output, destination, project_name, epoch):
         for sample in sorted(sample_dir.iterdir()):
             if sample_name.fullmatch(sample.name) and sample.is_file() and not sample.is_symlink() and sample.stat().st_size:
                 _copy_completed(sample, destination / "sample" / sample.name)
+    return ready
 
 
-def install_epoch_exports(utils, destination):
+def keep_last(output, destination, project_name, saved, limit):
+    """«Conservar últimas N epochs», in Drive and in Colab. ``saved`` lists the epochs that this training has exported,
+    so no other file is ever deleted. Their samples stay. The fork only cleans Colab, and not after its last LoRA."""
+    while limit and len(saved) > limit:
+        name = f"{project_name}-epoch-{saved[0]}.safetensors"
+        try:
+            for folder in (Path(destination), Path(output)):
+                (folder / name).unlink(missing_ok=True)
+        except OSError as exc:  # Tried again after the next epoch. It is no reason to stop the training.
+            print(f"No se pudo eliminar {name} de Drive: {exc}", flush=True)
+            return
+        print(f"Eliminado de Drive, por «Conservar últimas {limit} epochs»: {name}", flush=True)
+        saved.pop(0)
+
+
+def install_epoch_exports(utils, destination, saved):
     # The LoRA loop invokes this after each intermediate save, even with previews off.
     original = utils.sample_images
 
@@ -81,7 +98,9 @@ def install_epoch_exports(utils, destination):
         output = Path(args.output_dir)
         project = args.output_name or "lora"
         # Keep the completed LoRA even if sample generation runs out of memory.
-        export_completed_epoch(output, destination, project, epoch)
+        if export_completed_epoch(output, destination, project, epoch) and epoch not in saved:
+            saved.append(epoch)
+            keep_last(output, destination, project, saved, args.save_last_n_epochs)
         result = original(accelerator, args, epoch, *rest, **kwargs)
         export_completed_epoch(output, destination, project, epoch)
         return result
@@ -104,10 +123,10 @@ def main():
     if script.name.startswith("sdxl"):
         import train_network
         drop_repeated_masks(train_network.NetworkTrainer)
-    export_dir = os.environ.get("ANIMA_EPOCH_EXPORT_DIR")
+    export_dir, saved = os.environ.get("ANIMA_EPOCH_EXPORT_DIR"), []
     if export_dir:
         name = "library.sdxl_train_util" if script.name.startswith("sdxl") else "library.anima_train_utils"
-        install_epoch_exports(importlib.import_module(name), Path(export_dir))
+        install_epoch_exports(importlib.import_module(name), Path(export_dir), saved)
     options = sys.argv[1:]
     pace = None
     if fast:
@@ -131,6 +150,9 @@ def main():
         if not (output / f"{project}-epoch-{epoch}.safetensors").is_file():
             raise RuntimeError("No se encontró el LoRA de la última época para exportar a Drive.")
         export_completed_epoch(output, export_dir, project, epoch)
+        saved.append(epoch)
+        limit = int(options[options.index("--save_last_n_epochs") + 1]) if "--save_last_n_epochs" in options else 0
+        keep_last(output, export_dir, project, saved, limit)
 
 
 if __name__ == "__main__":

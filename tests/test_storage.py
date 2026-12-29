@@ -154,7 +154,7 @@ class StorageTests(unittest.TestCase):
         output = self.local / "Bosque 04" / "output" / "run-a"
         (output / "sample").mkdir(parents=True)
         destination = self.drive / "Bosque 04" / "output" / "run-a"
-        train_args = types.SimpleNamespace(output_dir=str(output), output_name="Bosque 04")
+        train_args = types.SimpleNamespace(output_dir=str(output), output_name="Bosque 04", save_last_n_epochs=None)
         accelerator = types.SimpleNamespace(is_main_process=True)
 
         def save(args, on_epoch_end, accelerator, save_dtype, epoch, num_train_epochs, global_step, dit):
@@ -165,11 +165,57 @@ class StorageTests(unittest.TestCase):
             (Path(args.output_dir) / "sample" / f"{args.output_name}_e{epoch:06d}_00_date.png").write_bytes(b"sample")
 
         hooks = types.SimpleNamespace(sample_images=sample)
-        run_trainer.install_epoch_exports(hooks, destination)
+        run_trainer.install_epoch_exports(hooks, destination, [])
         save(train_args, True, accelerator, None, 1, 1, 1, None)
         hooks.sample_images(accelerator, train_args, 1, 1, None, None, None, None)
         self.assertEqual((destination / "Bosque 04-epoch-1.safetensors").read_bytes(), b"saved")
         self.assertEqual((destination / "sample" / "Bosque 04_e000001_00_date.png").read_bytes(), b"sample")
+
+    def train(self, name, *options, epochs=6, every=1, unlink=None):
+        """A whole training whose fork saves and samples as the real one: the last LoRA comes after the last sample."""
+        output, destination = self.local / name, self.drive / name
+        (output / "sample").mkdir(parents=True)
+        library = types.ModuleType("library")
+        library.train_util, library.anima_train_utils = types.ModuleType("library.train_util"), types.ModuleType("library.anima_train_utils")
+        library.anima_train_utils.sample_images = lambda accelerator, args, epoch, *rest: (
+            output / "sample" / f"Bosque_e{epoch:06d}_00.png").write_bytes(b"sample")
+        limit = int(options[1]) if options else None
+        args = types.SimpleNamespace(output_dir=str(output), output_name="Bosque", save_last_n_epochs=limit)
+        def fork(*_, **__):
+            for epoch in range(1, epochs + 1):
+                if epoch < epochs and not epoch % every:
+                    (output / f"Bosque-epoch-{epoch}.safetensors").write_bytes(b"lora")
+                library.anima_train_utils.sample_images(types.SimpleNamespace(is_main_process=True), args, epoch)
+            (output / f"Bosque-epoch-{epochs}.safetensors").write_bytes(b"last")
+        argv = ["run_trainer.py", "anima.py", "--output_dir", str(output), "--output_name", "Bosque", "--max_train_epochs", str(epochs), *options]
+        modules = {"library": library, "library.train_util": library.train_util, "library.anima_train_utils": library.anima_train_utils}
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, {"ANIMA_EPOCH_EXPORT_DIR": str(destination)}), \
+                patch.object(sys, "argv", argv), patch.object(sys, "path", sys.path.copy()), \
+                patch("run_trainer.runpy.run_path", side_effect=fork), patch.object(Path, "unlink", unlink or Path.unlink):
+            run_trainer.main()
+        kept = lambda folder: sorted(int(p.stem.rsplit("-", 1)[1]) for p in folder.glob("Bosque-epoch-*.safetensors"))
+        return kept(destination), kept(output), len(list((destination / "sample").iterdir()))
+
+    def test_only_the_last_epochs_stay_in_drive(self):
+        other = self.drive / "a" / "Otro-epoch-1.safetensors"
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b"other")
+        self.assertEqual(self.train("a", "--save_last_n_epochs", "3"), ([4, 5, 6], [4, 5, 6], 6))
+        self.assertTrue(other.is_file())
+        self.assertEqual(self.train("b", "--save_last_n_epochs", "2", epochs=7, every=2), ([6, 7], [6, 7], 7))
+        self.assertEqual(self.train("c", "--save_last_n_epochs", "1"), ([6], [6], 6))
+        self.assertEqual(self.train("d", "--save_last_n_epochs", "9")[0], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(self.train("e")[0], [1, 2, 3, 4, 5, 6])  # 0 in the page: the option is not sent.
+
+    def test_an_epoch_that_drive_does_not_delete_is_tried_again(self):
+        original, failures = Path.unlink, [True, True]
+        def unlink(path, missing_ok=False):
+            if failures and self.drive in path.parents:
+                failures.pop()
+                raise OSError("Drive no responde")
+            original(path, missing_ok=missing_ok)
+        self.assertEqual(self.train("a", "--save_last_n_epochs", "2", unlink=unlink)[0], [5, 6])
+        self.assertFalse(failures)
 
 
 class KeeperTests(unittest.TestCase):
@@ -247,17 +293,25 @@ class KeeperTests(unittest.TestCase):
             (project / "dataset" / name).write_text("new " + name, encoding="utf-8")
         (project / "dataset" / "local.png").write_bytes(b"only here")
         self.assertEqual(engine.keeper.captions(project), {"dataset/local.txt"})
-        live = lambda: {name: data for name, data in self.files(self.remote).items() if not name.startswith(".archive")}
+        live = lambda: self.files(self.remote)  # Every file: no other folder may appear.
         self.assertEqual(live(), {"dataset/a.png": b"a.png", "dataset/a.txt": b"new a.txt", "dataset/caras/b.PNG": b"caras/b.PNG",
                                   "dataset/caras/b.txt": b"new caras/b.txt"})
         (project / "dataset" / "caras" / "b.txt").write_text("third", encoding="utf-8")
         engine.keeper.captions(project)
         self.assertEqual(live()["dataset/caras/b.txt"], b"third")
-        self.assertEqual([p.read_bytes() for p in (self.remote / ".archive").rglob("*.txt")], [b"caras/b.txt"])  # The original, once.
-        self.assertEqual((self.session("two")[1] / "dataset" / "a.txt").read_text(encoding="utf-8"), "new a.txt")
+        engine, project = self.session("two")  # Describing it again another day changes the same files.
+        self.assertEqual((project / "dataset" / "a.txt").read_text(encoding="utf-8"), "new a.txt")
+        for name in ("a.txt", "caras/b.txt"):
+            (project / "dataset" / name).write_text("again", encoding="utf-8")
+        engine.keeper.captions(project)
+        self.assertEqual({name: data for name, data in live().items() if name.endswith(".txt")},
+                         {"dataset/a.txt": b"again", "dataset/caras/b.txt": b"again"})
+        for name in ("local.png", "local.txt"):
+            (project / "dataset" / name).write_bytes(b"only here")
         engine.keeper.set(project, True)  # The rest goes when the whole dataset is asked for.
         engine.keeper.sync(project)
         self.assertEqual({"dataset/local.png", "dataset/local.txt"} - set(live()), set())
+        self.assertFalse((self.remote / ".archive").exists())
         engine.keeper.set(project, False)
         self.assertFalse(engine.keeper.follows(project))
 
